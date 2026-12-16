@@ -10,7 +10,7 @@ function loadSwal() {
 
 const baseOptions = {
   confirmButtonColor: "#2563eb",
-  cancelButtonColor: "#64748b",
+  cancelButtonColor: "#64748b"
 };
 
 export async function showSuccess(title, text) {
