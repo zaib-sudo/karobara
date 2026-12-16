@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
-import useStoredList, { formatRs, todayDate } from "../lib/useStoredList";
+import { apiCreate, apiDelete, apiList, apiUpdate } from "../lib/api";
+import { formatRs, todayDate } from "../lib/useStoredList";
+import { confirmDelete, showError, showSuccess } from "../lib/swal";
 
 export default function PurchasePage() {
-  const [list, setList] = useStoredList("karobar_purchases", []);
-  const [suppliers] = useStoredList("karobar_suppliers", [
-    { company: "TechWorld", phone: "0321-9876543" },
-  ]);
+  const [list, setList] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   const [supplier, setSupplier] = useState("");
   const [product, setProduct] = useState("");
@@ -19,6 +20,7 @@ export default function PurchasePage() {
   const [message, setMessage] = useState(null);
   // Edit mode: jis purchase ki id yahan hogi, form usi entry ko update karega
   const [editingId, setEditingId] = useState(null);
+  const [editingDate, setEditingDate] = useState(null);
   // Search: product (ya supplier) ke naam se purani entry dhoondne ke liye
   const [search, setSearch] = useState("");
 
@@ -57,6 +59,34 @@ export default function PurchasePage() {
 
   const paidAmount = Number(paid) || 0;
 
+  const load = useCallback(async () => {
+    try {
+      const [purchases, allSuppliers] = await Promise.all([
+        apiList("/api/purchases"),
+        apiList("/api/suppliers"),
+      ]);
+      setList(purchases);
+      setSuppliers(allSuppliers);
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: `Database se data nahi mila: ${err.message}`,
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!cancelled) await load();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
+
   const resetForm = () => {
     setSupplier("");
     setProduct("");
@@ -64,10 +94,12 @@ export default function PurchasePage() {
     setRate("");
     setPaid("");
     setEditingId(null);
+    setEditingDate(null);
   };
 
   const startEdit = (p) => {
     setEditingId(p.id);
+    setEditingDate(p.date || todayDate());
     setSupplier(p.supplier || "");
     setProduct(p.product || "");
     setQty(String(p.qty ?? ""));
@@ -87,47 +119,38 @@ export default function PurchasePage() {
     setMessage(null);
   };
 
-  const add = (e) => {
+  const add = async (e) => {
     e.preventDefault();
     if (!selectedSupplier.trim() || !product.trim() || !qty || !rate) {
-      setMessage({
-        type: "error",
-        text: "Supplier, Product Name, Quantity aur Rate — sab lazmi bharein.",
-      });
+      await showError("Validation", "Supplier, Product Name, Quantity aur Rate — sab lazmi bharein.");
       return;
     }
     if (paidAmount > total) {
-      setMessage({
-        type: "error",
-        text: `Paid Amount (${formatRs(paidAmount)}) total (${formatRs(total)}) se zyada nahi ho sakti.`,
-      });
+      await showError(
+        "Validation",
+        `Paid Amount (${formatRs(paidAmount)}) total (${formatRs(total)}) se zyada nahi ho sakti.`
+      );
       return;
     }
-    if (editingId !== null) {
-      // Edit mode: wohi entry update karo, nayi entry na banao
-      setList(
-        list.map((p) =>
-          p.id === editingId
-            ? {
-                ...p,
-                supplier: selectedSupplier.trim(),
-                product: product.trim(),
-                qty: Number(qty),
-                rate: Number(rate),
-                total,
-                paid: paidAmount,
-              }
-            : p
-        )
-      );
-      setMessage({
-        type: "success",
-        text: `Purchase update ho gayi: ${product.trim()} (${qty} × ${formatRs(rate)} = ${formatRs(total)}). Paid: ${formatRs(paidAmount)}, Baqi: ${formatRs(total - paidAmount)}.`,
-      });
-    } else {
-      setList([
-        {
-          id: Date.now(),
+    try {
+      if (editingId !== null) {
+        // Edit mode: wohi entry update karo, nayi entry na banao
+        await apiUpdate("/api/purchases", {
+          id: editingId,
+          date: editingDate || todayDate(),
+          supplier: selectedSupplier.trim(),
+          product: product.trim(),
+          qty: Number(qty),
+          rate: Number(rate),
+          total,
+          paid: paidAmount,
+        });
+        await showSuccess(
+          "Updated",
+          `Purchase update ho gayi: ${product.trim()} (${qty} × ${formatRs(rate)} = ${formatRs(total)}). Paid: ${formatRs(paidAmount)}, Baqi: ${formatRs(total - paidAmount)}.`
+        );
+      } else {
+        await apiCreate("/api/purchases", {
           date: todayDate(),
           supplier: selectedSupplier.trim(),
           product: product.trim(),
@@ -135,20 +158,30 @@ export default function PurchasePage() {
           rate: Number(rate),
           total,
           paid: paidAmount,
-        },
-        ...list,
-      ]);
-      setMessage({
-        type: "success",
-        text: `Purchase add ho gayi: ${product.trim()} (${qty} × ${formatRs(rate)} = ${formatRs(total)}). Paid: ${formatRs(paidAmount)}, Baqi: ${formatRs(total - paidAmount)}.`,
-      });
+        });
+        await showSuccess(
+          "Added",
+          `Purchase add ho gayi: ${product.trim()} (${qty} × ${formatRs(rate)} = ${formatRs(total)}). Paid: ${formatRs(paidAmount)}, Baqi: ${formatRs(total - paidAmount)}.`
+        );
+      }
+      resetForm();
+      await load();
+    } catch (err) {
+      // API helper error SweetAlert se dikha chuka hai
     }
-    resetForm();
   };
 
-  const remove = (id) => {
-    if (id === editingId) resetForm();
-    setList(list.filter((p) => p.id !== id));
+  const remove = async (id) => {
+    const ok = await confirmDelete("Ye purchase hamesha ke liye delete ho jayegi.");
+    if (!ok) return;
+    try {
+      if (id === editingId) resetForm();
+      await apiDelete("/api/purchases", id);
+      await showSuccess("Deleted", "Purchase delete ho gayi.");
+      await load();
+    } catch (err) {
+      // API helper error SweetAlert se dikha chuka hai
+    }
   };
 
   const inputClass =
@@ -294,7 +327,13 @@ export default function PurchasePage() {
               </tr>
             </thead>
             <tbody>
-              {filtered.length > 0 ? (
+              {loading ? (
+                <tr>
+                  <td colSpan="10" className="p-6 text-center font-semibold text-black">
+                    Loading... Database se data aa raha hai.
+                  </td>
+                </tr>
+              ) : filtered.length > 0 ? (
                 filtered.map((p) => {
                   const { paidAmt, baqi, status } = paymentOf(p);
                   return (

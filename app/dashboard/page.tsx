@@ -1,8 +1,9 @@
 "use client";
-import { useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Sidebar from "../components/Sidebar";
-import useStoredList, { formatRs } from "../lib/useStoredList";
+import { apiList } from "../lib/api";
+import { formatRs } from "../lib/useStoredList";
 
 function subscribe(callback) {
   if (typeof window === "undefined") return () => {};
@@ -30,26 +31,40 @@ export default function Dashboard() {
     getServerUserNameSnapshot
   );
 
-  const [purchases] = useStoredList("karobar_purchases", []);
-  const [sales] = useStoredList("karobar_sales", []);
-  const [customers] = useStoredList("karobar_customers", [
-    { name: "Ali Ahmed", phone: "0300-1234567" },
-  ]);
-  const [suppliers] = useStoredList("karobar_suppliers", [
-    { company: "TechWorld", phone: "0321-9876543" },
-  ]);
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
 
-  const totalPurchase = purchases.reduce(
-    (sum, p) => sum + (Number(p.total) || 0),
-    0
-  );
-  const totalSale = sales.reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+  const load = useCallback(async () => {
+    try {
+      setStats(await apiList("/api/dashboard"));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(`Database se data nahi mila: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!cancelled) await load();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
+
+  const totalPurchase = stats?.totalPurchase || 0;
+  const totalSale = stats?.totalSale || 0;
   // Munafa = Total Sale - Total Purchase
-  const totalMunafa = totalSale - totalPurchase;
+  const totalMunafa = stats?.totalMunafa ?? totalSale - totalPurchase;
   // Udhar = Pending sales ka total (customer ko kitna dena hai)
-  const totalUdhar = sales
-    .filter((s) => s.status === "Pending")
-    .reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+  const totalUdhar = stats?.totalUdhar || 0;
+  const customersCount = stats?.totalCustomers || 0;
+  const suppliersCount = stats?.totalSuppliers || 0;
+  const products = stats?.products || [];
 
   // Sab cards ka container design aik jaisa hai — sirf top bar aur
   // icon ka background color har card ki pehchan ke liye alag hai.
@@ -97,7 +112,7 @@ export default function Dashboard() {
       icon: "👥",
       title: "Customers",
       label: "Total Customers",
-      value: customers.length,
+      value: customersCount,
       bar: "bg-violet-500",
       iconBg: "bg-violet-100",
     },
@@ -106,14 +121,14 @@ export default function Dashboard() {
       icon: "🏭",
       title: "Suppliers",
       label: "Total Suppliers",
-      value: suppliers.length,
+      value: suppliersCount,
       bar: "bg-indigo-500",
       iconBg: "bg-indigo-100",
     },
   ];
 
-  const recentPurchases = purchases.slice(0, 5);
-  const recentSales = sales.slice(0, 5);
+  const recentPurchases = stats?.recentPurchases || [];
+  const recentSales = stats?.recentSales || [];
 
   return (
     <div className="flex flex-col md:flex-row bg-slate-100 min-h-screen">
@@ -125,6 +140,17 @@ export default function Dashboard() {
           <br />
           <span className="font-medium text-slate-700">Munafa = Total Sale − Total Purchase • Udhar = Pending sale ka total</span>
         </p>
+
+        {loading && (
+          <p className="mb-6 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 px-4 py-2.5 text-sm font-semibold">
+            Loading... Database se data aa raha hai.
+          </p>
+        )}
+        {loadError && (
+          <p className="mb-6 rounded-lg border border-red-200 bg-red-50 text-red-600 px-4 py-2.5 text-sm font-semibold">
+            {loadError}
+          </p>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
           {sections.map((s) => (
@@ -155,6 +181,49 @@ export default function Dashboard() {
             </Link>
           ))}
         </div>
+
+        <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden mb-4">
+          <div className="p-5 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="font-bold text-slate-900">Products</h2>
+            <Link href="/products" className="text-sm font-semibold text-blue-600">
+              Sab dekho →
+            </Link>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-black">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-black">
+                  <th className="p-3">ID</th>
+                  <th className="p-3">Name</th>
+                  <th className="p-3">SKU</th>
+                  <th className="p-3">Category ID</th>
+                  <th className="p-3">Price</th>
+                  <th className="p-3">Current Quantity</th>
+                </tr>
+              </thead>
+              <tbody>
+                {products.length > 0 ? (
+                  products.map((p, i) => (
+                    <tr key={p.id || i} className="border-b border-slate-100">
+                      <td className="p-3">{p.id}</td>
+                      <td className="p-3">{p.name}</td>
+                      <td className="p-3">{p.sku || "-"}</td>
+                      <td className="p-3">{p.categoryId || "-"}</td>
+                      <td className="p-3">{formatRs(p.price)}</td>
+                      <td className="p-3 font-semibold">{p.currentQuantity ?? 0}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="p-4 text-center font-semibold text-black">
+                      Abhi koi product nahi hai.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">

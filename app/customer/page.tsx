@@ -1,18 +1,47 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
-import useStoredList, { formatRs } from "../lib/useStoredList";
+import { apiCreate, apiDelete, apiList, apiUpdate } from "../lib/api";
+import { formatRs } from "../lib/useStoredList";
+import { confirmDelete, showError, showSuccess } from "../lib/swal";
 
 export default function Customer() {
-  const [list, setList] = useStoredList("karobar_customers", [
-    { name: "Ali Ahmed", phone: "0300-1234567" },
-  ]);
-  const [sales, setSales] = useStoredList("karobar_sales", []);
+  const [list, setList] = useState([]);
+  const [sales, setSales] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [message, setMessage] = useState(null);
-  // Edit mode: jis customer ka index yahan hoga, form usi entry ko update karega
-  const [editingIndex, setEditingIndex] = useState(null);
+  // Edit mode: jis customer ki id yahan hogi, form usi entry ko update karega
+  const [editingId, setEditingId] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [customers, allSales] = await Promise.all([
+        apiList("/api/customers"),
+        apiList("/api/sales"),
+      ]);
+      setList(customers);
+      setSales(allSales);
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: `Database se data nahi mila: ${err.message}`,
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!cancelled) await load();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [load]);
 
   // Har customer ka Baqi Udhar = uski Pending sales ka total
   const baqiOf = (customerName) =>
@@ -30,11 +59,11 @@ export default function Customer() {
   const resetForm = () => {
     setName("");
     setPhone("");
-    setEditingIndex(null);
+    setEditingId(null);
   };
 
-  const startEdit = (c, index) => {
-    setEditingIndex(index);
+  const startEdit = (c) => {
+    setEditingId(c.id);
     setName(c.name || "");
     setPhone(c.phone || "");
     setMessage({
@@ -51,59 +80,53 @@ export default function Customer() {
     setMessage(null);
   };
 
-  const add = (e) => {
+  const add = async (e) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim()) {
-      setMessage({
-        type: "error",
-        text: "Customer Name aur Phone — dono lazmi bharein.",
-      });
+      await showError("Validation", "Customer Name aur Phone — dono lazmi bharein.");
       return;
     }
-    if (editingIndex !== null) {
-      const oldName = list[editingIndex]?.name || "";
-      const newName = name.trim();
-      const currentBaqi = baqiOf(oldName);
-      setList(
-        list.map((c, i) =>
-          i === editingIndex ? { ...c, name: newName, phone: phone.trim() } : c
-        )
-      );
-      // Naam badla hai to purani sales par bhi naya naam laga do,
-      // taake Baqi Udhar ka hisaab sahi customer se juda rahe
-      if (newName.toLowerCase() !== oldName.trim().toLowerCase()) {
-        setSales(
-          sales.map((s) =>
-            (s.customer || "").trim().toLowerCase() ===
-            oldName.trim().toLowerCase()
-              ? { ...s, customer: newName }
-              : s
-          )
+    try {
+      if (editingId !== null) {
+        const oldName =
+          list.find((c) => c.id === editingId)?.name || "";
+        const newName = name.trim();
+        const currentBaqi = baqiOf(oldName);
+        // Naam badalne par purani sales ke naam API route server par update kar deta hai
+        await apiUpdate("/api/customers", {
+          id: editingId,
+          name: newName,
+          phone: phone.trim(),
+        });
+        await showSuccess(
+          "Updated",
+          `Customer update ho gaya: ${newName} — Baqi Udhar: ${formatRs(currentBaqi)}.`
         );
+      } else {
+        await apiCreate("/api/customers", {
+          name: name.trim(),
+          phone: phone.trim(),
+        });
+        await showSuccess("Added", `Customer add ho gaya: ${name.trim()}.`);
       }
-      setMessage({
-        type: "success",
-        text: `Customer update ho gaya: ${newName} — Baqi Udhar: ${formatRs(currentBaqi)}.`,
-      });
-    } else {
-      setList([{ id: Date.now(), name: name.trim(), phone: phone.trim() }, ...list]);
-      setMessage({
-        type: "success",
-        text: `Customer add ho gaya: ${name.trim()}.`,
-      });
+      resetForm();
+      await load();
+    } catch (err) {
+      // API helper error SweetAlert se dikha chuka hai
     }
-    resetForm();
   };
 
-  const remove = (indexToRemove) => {
-    if (editingIndex !== null) {
-      if (indexToRemove === editingIndex) {
-        cancelEdit();
-      } else if (indexToRemove < editingIndex) {
-        setEditingIndex(editingIndex - 1);
-      }
+  const remove = async (id) => {
+    const ok = await confirmDelete("Ye customer hamesha ke liye delete ho jayega.");
+    if (!ok) return;
+    try {
+      if (id === editingId) resetForm();
+      await apiDelete("/api/customers", id);
+      await showSuccess("Deleted", "Customer delete ho gaya.");
+      await load();
+    } catch (err) {
+      // API helper error SweetAlert se dikha chuka hai
     }
-    setList(list.filter((_, i) => i !== indexToRemove));
   };
 
   const inputClass =
@@ -135,14 +158,14 @@ export default function Customer() {
           <button
             type="submit"
             className={`text-white font-bold px-4 py-2.5 rounded-lg text-sm ${
-              editingIndex !== null
+              editingId !== null
                 ? "bg-amber-600 hover:bg-amber-700"
                 : "bg-blue-600 hover:bg-blue-700"
             }`}
           >
-            {editingIndex !== null ? "Update Customer" : "Add Customer"}
+            {editingId !== null ? "Update Customer" : "Add Customer"}
           </button>
-          {editingIndex !== null && (
+          {editingId !== null && (
             <button
               type="button"
               onClick={cancelEdit}
@@ -163,13 +186,21 @@ export default function Customer() {
               </tr>
             </thead>
             <tbody>
-              {list.map((c, i) => {
+              {loading && (
+                <tr>
+                  <td colSpan={4} className="p-6 text-center font-semibold text-black text-sm">
+                    Loading... Database se data aa raha hai.
+                  </td>
+                </tr>
+              )}
+              {!loading &&
+                list.map((c, i) => {
                 const baqi = baqiOf(c.name);
                 return (
                   <tr
                     key={c.id || i}
                     className={`border-b border-slate-100 text-black ${
-                      editingIndex === i ? "bg-amber-50" : ""
+                      editingId === i ? "bg-amber-50" : ""
                     }`}
                   >
                     <td className="p-3 font-semibold">{c.name}</td>
@@ -184,14 +215,14 @@ export default function Customer() {
                     <td className="p-3 whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => startEdit(c, i)}
+                        onClick={() => startEdit(c)}
                         className="mr-3 text-blue-600 font-semibold text-xs hover:underline"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
-                        onClick={() => remove(i)}
+                        onClick={() => remove(c.id)}
                         className="text-red-600 font-semibold text-xs hover:underline"
                       >
                         Delete
@@ -215,7 +246,7 @@ export default function Customer() {
               </tfoot>
             )}
           </table>
-          {list.length === 0 && (
+          {!loading && list.length === 0 && (
             <p className="p-6 text-center font-semibold text-black text-sm">
               Abhi koi customer nahi hai.
             </p>

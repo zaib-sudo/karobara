@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { showError, showSuccess } from "../lib/swal";
 
 // Default login credentials (demo ke liye)
 const DEFAULT_EMAIL = "admin@karobar.com";
@@ -23,7 +24,7 @@ export default function LoginPage() {
     }
   }, [router]);
 
-  const handleLogin = (e) => {
+  const handleLogin = async (e) => {
     e.preventDefault();
     setError("");
 
@@ -32,9 +33,12 @@ export default function LoginPage() {
         "karobar_user",
         JSON.stringify({ name: "Admin", email: DEFAULT_EMAIL })
       );
+      await showSuccess("Login Successful", "Welcome back, Admin!");
       router.push("/dashboard");
     } else {
-      setError("Galat email ya password hai. Neeche diye gaye default credentials use karo.");
+      const msg = "Galat email ya password hai. Neeche diye gaye default credentials use karo.";
+      setError(msg);
+      await showError("Login Failed", msg);
     }
   };
 
