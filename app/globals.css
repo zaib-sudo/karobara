@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f1f5f9;
+  --foreground: #171717;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #f1f5f9;
+    --foreground: #171717;
+  }
+}
+
+body {
+  background: #f1f5f9;
+  color: #171717;
+  font-family: Arial, Helvetica, sans-serif;
+  overflow-x: hidden;
+}
+
+/* Input boxes me likha hua saaf nazar aye — hamesha black text */
+input,
+select,
+textarea {
+  color: #111827;
+  color-scheme: light;
+  border: 2px solid #475569;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: #2563eb;
+  outline: 2px solid #bfdbfe;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #111827;
+  font-weight: 700;
+  opacity: 1;
+}
+
+select option {
+  color: #111827;
+  background: #ffffff;
+}
+
+/* Table ke andar likha hua data (numbers waghera) hamesha black show ho */
+table {
+  color: #111827;
+}
